@@ -163,6 +163,15 @@ local function select(key)
   keys[key].action(window, pane)
   displayed.selector.action(window, pane, "ws:target")
 end
+select("?")
+assert(displayed.selector.title == "Session keys")
+local help = {}
+for _, choice in ipairs(displayed.selector.choices) do
+  help[choice.id] = choice.label
+end
+assert(help["$"]:find("seshy") and help["X"]:find("close immediately") and shifted["?"])
+displayed.selector.action(window, pane, nil)
+assert(displayed.selector.title == "Sessions" and active_table == "session_tree_selector")
 select("x")
 assert(#commands == 0, "x closed the target before confirmation")
 assert(displayed.confirmation.message == "Close session target?")

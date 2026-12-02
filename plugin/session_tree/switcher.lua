@@ -134,7 +134,7 @@ function M.close_plan(opts)
 end
 
 function M.setup(config, wm, ctx)
-  SESSION_TREE_ACTIONS = {}
+  SESSION_TREE_ACTIONS = { { key = "?", id = "help" } }
   for _, action in ipairs(ROW_ACTIONS) do
     SESSION_TREE_ACTIONS[#SESSION_TREE_ACTIONS + 1] = action
   end
@@ -158,9 +158,9 @@ function M.setup(config, wm, ctx)
   end
 
   local render_choices = require("session_tree.tree_rows").new(ctx)
-  local function session_tree_choices(tree, by_id, filter, colors, pane)
+  local function session_tree_choices(tree, by_id, filter, colors, pane, win)
     local width = pane.get_dimensions and pane:get_dimensions().cols
-    return render_choices(tree, by_id, filter, colors, width)
+    return render_choices(tree, by_id, filter, colors, width, win and win:active_workspace())
   end
 
   local function session_tree_dispatch(win, pane, id, by_id)
@@ -413,7 +413,7 @@ function M.setup(config, wm, ctx)
     local tree = ctx.tree()
     local colors = ctx.colors(win)
     local by_id = {}
-    local choices = session_tree_choices(tree, by_id, "all", colors, pane)
+    local choices = session_tree_choices(tree, by_id, "all", colors, pane, win)
     local close_choices = {}
     for _, choice in ipairs(choices) do
       if not choice.id:match("^section:") and not choice.id:match("^group:") then
@@ -453,11 +453,11 @@ function M.setup(config, wm, ctx)
     local tree = ctx.tree()
     local colors = ctx.colors(win)
     local by_id = {}
-    local target_choices = session_tree_choices(tree, by_id, filter, colors, pane)
+    local target_choices = session_tree_choices(tree, by_id, filter, colors, pane, win)
     if #target_choices == 0 then
       if filter and filter ~= "all" then
         filter, by_id = "all", {}
-        target_choices = session_tree_choices(tree, by_id, "all", colors, pane)
+        target_choices = session_tree_choices(tree, by_id, "all", colors, pane, win)
       end
       if #target_choices == 0 then
         popup.finish(win)
@@ -465,7 +465,7 @@ function M.setup(config, wm, ctx)
       end
     end
     local options = M.session_selector_options(target_choices, "open")
-    options.description = M.session_tree_description()
+    options.description = "Sessions   / filter   Enter open   ? keys"
     local title = "Sessions"
     if notice then
       title = title .. "  · " .. notice
@@ -488,6 +488,33 @@ function M.setup(config, wm, ctx)
           inner_win:perform_action(wezterm.action.PopKeyTable, inner_pane)
         end
       end)
+      if pending == "help" then
+        local keys = {}
+        for _, binding in ipairs(SESSION_SELECTOR_HELP) do
+          keys[#keys + 1] = {
+            id = binding.key,
+            label = binding.key .. "   " .. (type(binding.hint) == "function" and binding.hint("open") or binding.hint),
+          }
+        end
+        for _, binding in ipairs(SESSION_TREE_ACTIONS) do
+          if binding.hint then
+            keys[#keys + 1] = { id = binding.key, label = binding.key .. "   " .. binding.hint }
+          end
+        end
+        inner_win:perform_action(
+          wezterm.action.InputSelector({
+            title = "Session keys",
+            description = "Session keys   Esc back",
+            choices = keys,
+            scope = options.scope,
+            action = wezterm.action_callback(function(w, p)
+              open_session_tree(w, p, filter)
+            end),
+          }),
+          inner_pane
+        )
+        return
+      end
       if
         pending
         and pending ~= "close-target"

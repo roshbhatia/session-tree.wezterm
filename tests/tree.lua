@@ -1,6 +1,7 @@
 package.path = assert(arg[1]) .. "/?.lua;" .. package.path
 local spawned = 0
 package.loaded.wezterm = {
+  column_width = string.len,
   truncate_right = function(s, width)
     return s:sub(1, width)
   end,
@@ -84,7 +85,10 @@ package.loaded["session_tree.adapters"] = {
     pane_proc = function()
       return "shell"
     end,
-    domain_host = function()
+    domain_host = function(domain)
+      if domain ~= "local" then
+        return domain, false
+      end
       return "localhost", true
     end,
     status_color = function()
@@ -129,6 +133,21 @@ local tree = model.build({})
 assert(tree.workspaces[1].index == 1)
 assert(#tree.workspaces[1].tabs[1].panes == 1)
 assert(tree.workspaces[1].tabs[1].panes[1].is_floating == false)
+local function compact()
+  return rows(tree, {}, "all", colors, 80, "default")
+end
+assert(#compact() == 2 and compact()[2].id == "pane:1")
+assert(label(compact(), "ws:default"):find("•", 1, true))
+local ws = tree.workspaces[1]
+local node = ws.tabs[1]
+node.custom_title = "Release"
+assert(#compact() == 3 and compact()[2].id == "tab:1")
+node.custom_title = nil
+ws.domain, node.domain, node.panes[1].domain = "arrakis", "arrakis", "arrakis"
+assert(label(compact(), "ws:default"):find("@arrakis", 1, true))
+assert(not label(compact(), "pane:1"):find("@arrakis", 1, true))
+ws.domain = false
+assert(label(compact(), "pane:1"):find("@arrakis", 1, true))
 assert(not label(rows(tree, {}, "all", colors), "pane:1"):find(" F", 1, true))
 infos[2] = { pane = pane(2), is_floating = true }
 tree = model.build({})
@@ -144,8 +163,8 @@ rec.agent, rec.subject, rec.reason = "codex", "Fix router retries", "Build runni
 for _, filter in ipairs({ "all", "agents", "blocked" }) do
   local narrow = label(rows(tree, {}, filter, colors, 42), "pane:2")
   local wide = label(rows(tree, {}, filter, colors, 100), "pane:2")
-  assert(narrow:find("Fix router retries · working", 1, true) and not narrow:find("localhost", 1, true), narrow)
-  assert(wide:find("Fix router retries · working  @localhost codex", 1, true), wide)
+  assert(narrow:find("Fix router retries  working", 1, true) and not narrow:find("localhost", 1, true), narrow)
+  assert(wide:match("Fix router retries +working +codex") and not narrow:find("codex", 1, true), wide)
 end
 package.loaded["session_tree.adapters"].panes.agent_state = function(p)
   if p:pane_id() == 2 then

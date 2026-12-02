@@ -68,6 +68,7 @@ function M.build(deck_states)
           index = ti,
           window_id = window_id,
           window_index = window_index,
+          custom_title = tab.get_title and tab:get_title() or nil,
           title = ui_format.tab_label(tab, ti, resolved_active),
           active_pane_id = resolved_active and resolved_active:pane_id() or nil,
           panes = {},
