@@ -1,7 +1,7 @@
 package.path = assert(arg[1]) .. "/?.lua;" .. package.path
 local spawned = 0
 package.loaded.wezterm = {
-  column_width = string.len,
+  column_width = utf8.len,
   truncate_right = function(s, width)
     return s:sub(1, width)
   end,
@@ -118,7 +118,7 @@ package.loaded["session_tree.adapters"] = {
 local model = require("session_tree.session_tree")
 local rows = require("session_tree.tree_rows").new({
   ribbon = require("session_tree.ribbon"),
-  icons = { session = "", tab = "", attn = "" },
+  icons = { session = "W", tab = "T", folder = "S", attn = "" },
 })
 local colors = { name = "#ffffff", chrome = "#888888" }
 local function label(choices, id)
@@ -137,6 +137,8 @@ local function compact()
   return rows(tree, {}, "all", colors, 80, "default")
 end
 assert(#compact() == 2 and compact()[2].id == "pane:1")
+assert(label(compact(), "ws:default"):match("W .*@localhost"))
+assert(label(compact(), "pane:1"):match("S .*@localhost"))
 assert(label(compact(), "ws:default"):find("•", 1, true))
 local ws = tree.workspaces[1]
 local node = ws.tabs[1]
@@ -145,7 +147,7 @@ assert(#compact() == 3 and compact()[2].id == "tab:1")
 node.custom_title = nil
 ws.domain, node.domain, node.panes[1].domain = "arrakis", "arrakis", "arrakis"
 assert(label(compact(), "ws:default"):find("@arrakis", 1, true))
-assert(not label(compact(), "pane:1"):find("@arrakis", 1, true))
+assert(label(compact(), "pane:1"):find("@arrakis", 1, true))
 ws.domain = false
 assert(label(compact(), "pane:1"):find("@arrakis", 1, true))
 assert(not label(rows(tree, {}, "all", colors), "pane:1"):find(" F", 1, true))
@@ -163,8 +165,20 @@ rec.agent, rec.subject, rec.reason = "codex", "Fix router retries", "Build runni
 for _, filter in ipairs({ "all", "agents", "blocked" }) do
   local narrow = label(rows(tree, {}, filter, colors, 42), "pane:2")
   local wide = label(rows(tree, {}, filter, colors, 100), "pane:2")
-  assert(narrow:find("Fix router retries  working", 1, true) and not narrow:find("localhost", 1, true), narrow)
-  assert(wide:match("Fix router retries +working +codex") and not narrow:find("codex", 1, true), wide)
+  assert(narrow:match("Fix.*%+ working +@localhost"), narrow)
+  assert(wide:match("Fix router retries +%+ working +codex +@localhost") and not narrow:find("codex", 1, true), wide)
+end
+for _, case in ipairs({
+  { { Percentage = 0 }, "0%" },
+  { { Percentage = 62 }, "62%" },
+  { { Error = 3 }, "Error 3%" },
+  { "Indeterminate", "In progress" },
+}) do
+  rec.progress, rec.unseen = case[1], true
+  for _, width in ipairs({ 42, 120 }) do
+    local row = label(rows(tree, {}, "all", colors, width), "pane:2")
+    assert(row:find(case[2] .. "  Unread", 1, true) and row:find("@localhost", 1, true), row)
+  end
 end
 package.loaded["session_tree.adapters"].panes.agent_state = function(p)
   if p:pane_id() == 2 then

@@ -6,13 +6,32 @@ local options = require("session_tree.options")
 local M = {}
 
 function M.new(ctx)
-  local function append_domain(r, colors, domain, inherited)
-    if not domain or domain == inherited then
+  local function append_domain(r, colors, domain)
+    if not domain then
       return
     end
     local host, is_local = ui_format.domain_host(domain)
-    if not is_local then
-      r:append(nil, colors.dir_ic, "  @" .. host)
+    r:append(nil, is_local and colors.chrome or colors.dir_ic, "  @" .. host)
+  end
+
+  local function activity(rec)
+    local progress = rec.progress
+    local label = ""
+    if type(progress) == "table" and progress.Percentage then
+      label = "  " .. progress.Percentage .. "%"
+    elseif type(progress) == "table" and progress.Error then
+      label = "  Error " .. progress.Error .. "%"
+    elseif progress == "Indeterminate" then
+      label = "  In progress"
+    end
+    return label .. (rec.unseen and "  Unread" or "")
+  end
+
+  local function process_icon(r, name, fallback, colors)
+    if ctx.sigil_ok and name and name ~= "" then
+      r:append_items(ctx.sigil.items(name, { fallback = true, padding = "right", reset = true }))
+    elseif fallback and fallback ~= "" then
+      r:append(nil, colors.chrome, fallback .. " ")
     end
   end
 
@@ -22,14 +41,23 @@ function M.new(ctx)
     end
   end
 
-  local function agent_label(r, rec, colors, width, inherited)
+  local function agent_label(r, rec, colors, width, indent)
     local state = ui_format.state_labels[rec.status] or rec.status or ""
     local subject = rec.subject or rec.tab_title
     if not subject or subject == "" then
       subject = rec.agent
     end
     local narrow = width and width < 64
-    local title_width = math.max(1, math.min(46, (width or 90) - (narrow and 14 or 32) - wezterm.column_width(state)))
+    local host = rec.domain and ("  @" .. ui_format.domain_host(rec.domain)) or ""
+    local signals = activity(rec)
+    local icon = ui_format.state_icons[rec.status]
+    if state ~= "" and icon then
+      state = icon .. " " .. state
+    end
+    local harness = narrow and "" or ("  " .. rec.agent)
+    local remaining = (width or 100) - 10 - (indent or 0) - wezterm.column_width(state .. harness .. host .. signals)
+    local title_width = math.max(1, math.min(46, remaining))
+    process_icon(r, rec.agent, ctx.icons.tab, colors)
     local title = wezterm.truncate_right(subject, title_width)
     r:append(nil, colors.name, title, "Bold")
     if state ~= "" then
@@ -37,12 +65,17 @@ function M.new(ctx)
       r:append(nil, ui_format.status_color(rec.status, colors) or colors.chrome, string.rep(" ", pad) .. state)
     end
     if not narrow then
-      r:append(nil, colors.chrome, string.rep(" ", math.max(2, 10 - wezterm.column_width(state))) .. rec.agent)
-      if rec.status == "waiting" and rec.reason and rec.reason ~= "" then
-        r:append(nil, colors.reason, "  " .. rec.reason)
-      end
+      r:append(nil, colors.chrome, harness)
     end
-    append_domain(r, colors, rec.domain, inherited)
+    append_domain(r, colors, rec.domain)
+    r:append(
+      nil,
+      rec.progress and type(rec.progress) == "table" and rec.progress.Error and colors.waiting or colors.working,
+      signals
+    )
+    if not narrow and rec.status == "waiting" and rec.reason and rec.reason ~= "" then
+      r:append(nil, colors.reason, "  " .. rec.reason)
+    end
     append_float_marker(r, colors, rec)
   end
 
@@ -69,6 +102,7 @@ function M.new(ctx)
     end
     r:append(nil, colors.name, crumb, "Bold")
     append_domain(r, colors, rec.domain)
+    r:append(nil, colors.working, activity(rec))
     append_float_marker(r, colors, rec)
     local attn_dp = ui_format.smart_path(rec.cwd)
     if attn_dp == "" then
@@ -187,6 +221,7 @@ function M.new(ctx)
     for _, ws in ipairs(live) do
       local ws_r = ctx.ribbon.new("ws")
       ws_r:append(nil, colors.chrome, ordinal:format(ws.index))
+      ws_r:append(nil, colors.ws_live, (ctx.icons.session or "") .. " ")
       ws_r:append(nil, colors.name, ws.display_name or ws.name, "Bold")
       if ws.name == current_workspace then
         ws_r:append(nil, colors.ws_live, " •")
@@ -216,8 +251,9 @@ function M.new(ctx)
           end
           local tab_r = ctx.ribbon.new("tab")
           tab_r:append(nil, colors.chrome, tbranch .. "[" .. tab_ref .. "] ")
+          tab_r:append(nil, colors.chrome, (ctx.icons.tab or "") .. " ")
           tab_r:append(nil, colors.name, tnode.title)
-          append_domain(tab_r, colors, tnode.domain, ws.domain)
+          append_domain(tab_r, colors, tnode.domain)
           add(
             "tab:" .. tnode.tab_id,
             tab_r:format(),
@@ -231,12 +267,15 @@ function M.new(ctx)
           local pane_r = ctx.ribbon.new("pane")
           pane_r:append(nil, colors.chrome, pbranch)
           if rec.agent and rec.agent ~= "" then
-            agent_label(pane_r, rec, colors, width, show_tab and tnode.domain or ws.domain)
+            agent_label(pane_r, rec, colors, width, wezterm.column_width(pbranch))
           else
             local path = ui_format.smart_path(rec.cwd)
             local name = rec.repo ~= "" and rec.repo or (path or ""):match("([^/]+)$")
             name = name or (rec.title ~= "" and rec.title) or "Shell"
+            process_icon(pane_r, rec.title, ctx.icons.folder, colors)
             pane_r:append(nil, colors.name, name)
+            append_domain(pane_r, colors, rec.domain)
+            pane_r:append(nil, colors.working, activity(rec))
             if rec.dirty then
               pane_r:append(nil, colors.working, " *")
             end
@@ -248,7 +287,6 @@ function M.new(ctx)
                 pane_r:append(nil, colors.chrome, "  " .. rec.title)
               end
             end
-            append_domain(pane_r, colors, rec.domain, show_tab and tnode.domain or ws.domain)
             append_float_marker(pane_r, colors, rec)
             if rec.status then
               local asc = ui_format.status_color(rec.status, colors) or colors.idle

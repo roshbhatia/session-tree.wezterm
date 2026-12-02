@@ -163,6 +163,35 @@ local function select(key)
   keys[key].action(window, pane)
   displayed.selector.action(window, pane, "ws:target")
 end
+local inspect = require("session_tree.inspect")
+local fake_pane = {
+  get_semantic_zones = function()
+    return {
+      { semantic_type = "Input", text = "make check" },
+      { semantic_type = "Output", start_x = 0, start_y = 4, end_x = 10, end_y = 40 },
+      { semantic_type = "Prompt" },
+      { semantic_type = "Input", text = "unfinished" },
+    }
+  end,
+  get_text_from_semantic_zone = function(_, zone)
+    return zone.text
+  end,
+  get_text_from_region = function(_, _, top, _, bottom)
+    assert(top == 21 and bottom == 40)
+    return "tests passed"
+  end,
+}
+local lines = inspect.choices(fake_pane)
+assert(lines[1].label == "$ make check" and lines[2].label == "tests passed")
+assert(inspect.choices(nil)[1].label:find("closed"))
+assert(inspect
+  .choices({
+    get_semantic_zones = function()
+      return {}
+    end,
+  })[1].label
+  :find("No shell command"))
+assert(keys.i and not switcher.session_selector_options({}, "open").alphabet:find("i", 1, true))
 select("?")
 assert(displayed.selector.title == "Session keys")
 local help = {}

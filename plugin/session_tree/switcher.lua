@@ -11,7 +11,7 @@ local popup = require("session_tree.popup")
 local M = {}
 
 -- Row-action keys stay out of the label alphabet: x confirmed close, X immediate close, t new tab, m move, r rename, M merge.
-local SESSION_SELECTOR_ALPHABET = "1234567890abcdefghilnopqsuvwyzABCDEFGHILNOPQRSTUVWYZ"
+local SESSION_SELECTOR_ALPHABET = "1234567890abcdefghlnopqsuvwyzABCDEFGHILNOPQRSTUVWYZ"
 local ROW_ACTIONS = {
   { id = "close-target", key = "x", hint = "close" },
   { id = "close-target-immediate", key = "X", hint = "close immediately" },
@@ -134,7 +134,7 @@ function M.close_plan(opts)
 end
 
 function M.setup(config, wm, ctx)
-  SESSION_TREE_ACTIONS = { { key = "?", id = "help" } }
+  SESSION_TREE_ACTIONS = { { key = "?", id = "help" }, { key = "i", id = "inspect", hint = "inspect" } }
   for _, action in ipairs(ROW_ACTIONS) do
     SESSION_TREE_ACTIONS[#SESSION_TREE_ACTIONS + 1] = action
   end
@@ -465,7 +465,29 @@ function M.setup(config, wm, ctx)
       end
     end
     local options = M.session_selector_options(target_choices, "open")
-    options.description = "Sessions   / filter   Enter open   ? keys"
+    local width = pane.get_dimensions and pane:get_dimensions().cols
+    local header = M.session_tree_description() .. "  i inspect  ? keys"
+    if width and width - 6 < #header then
+      header = "j/k move  / filter  Enter open  i inspect  ? keys"
+      for _, provider in ipairs(launcher.providers(true)) do
+        local hint = "  " .. provider.key .. " " .. provider.name
+        if #header + #hint > width - 6 then
+          break
+        end
+        header = header .. hint
+      end
+      for _, binding in ipairs(ROW_ACTIONS) do
+        local hint = "  " .. binding.key .. " " .. binding.hint
+        if #header + #hint > width - 6 then
+          break
+        end
+        header = header .. hint
+      end
+      if #header > width - 6 then
+        header = "/ filter  Enter open  i inspect  ? keys"
+      end
+    end
+    options.description = header
     local title = "Sessions"
     if notice then
       title = title .. "  · " .. notice
@@ -488,6 +510,29 @@ function M.setup(config, wm, ctx)
           inner_win:perform_action(wezterm.action.PopKeyTable, inner_pane)
         end
       end)
+      if pending == "inspect" then
+        local target = id and by_id[id]
+        if type(target) ~= "table" or not target.pane_id then
+          open_session_tree(inner_win, inner_pane, filter, "Select a pane or tab to inspect")
+          return
+        end
+        local ok, lines = pcall(function()
+          return require("session_tree.inspect").choices(wezterm.mux.get_pane(target.pane_id))
+        end)
+        inner_win:perform_action(
+          wezterm.action.InputSelector({
+            title = "Pane " .. target.pane_id,
+            description = "Last command and output   Esc back",
+            choices = ok and lines or { { label = "Command history unavailable for this pane." } },
+            scope = options.scope,
+            action = wezterm.action_callback(function(w, p)
+              open_session_tree(w, p, filter)
+            end),
+          }),
+          inner_pane
+        )
+        return
+      end
       if pending == "help" then
         local keys = {}
         for _, binding in ipairs(SESSION_SELECTOR_HELP) do

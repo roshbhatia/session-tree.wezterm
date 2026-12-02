@@ -104,6 +104,8 @@ function M.build(deck_states)
             subject = subject,
             pane_id = pid,
             is_floating = info.is_floating == true,
+            progress = p.get_progress and p:get_progress(),
+            unseen = p.has_unseen_output and p:has_unseen_output(),
             window_id = window_id,
             tab_id = tnode.tab_id,
             workspace = workspace,
