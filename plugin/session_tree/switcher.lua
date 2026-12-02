@@ -157,7 +157,11 @@ function M.setup(config, wm, ctx)
     end
   end
 
-  local session_tree_choices = require("session_tree.tree_rows").new(ctx)
+  local render_choices = require("session_tree.tree_rows").new(ctx)
+  local function session_tree_choices(tree, by_id, filter, colors, pane)
+    local width = pane.get_dimensions and pane:get_dimensions().cols
+    return render_choices(tree, by_id, filter, colors, width)
+  end
 
   local function session_tree_dispatch(win, pane, id, by_id)
     if not id then
@@ -409,7 +413,7 @@ function M.setup(config, wm, ctx)
     local tree = ctx.tree()
     local colors = ctx.colors(win)
     local by_id = {}
-    local choices = session_tree_choices(tree, by_id, "all", colors, pane:get_dimensions().cols)
+    local choices = session_tree_choices(tree, by_id, "all", colors, pane)
     local close_choices = {}
     for _, choice in ipairs(choices) do
       if not choice.id:match("^section:") and not choice.id:match("^group:") then
@@ -449,11 +453,11 @@ function M.setup(config, wm, ctx)
     local tree = ctx.tree()
     local colors = ctx.colors(win)
     local by_id = {}
-    local target_choices = session_tree_choices(tree, by_id, filter, colors, pane:get_dimensions().cols)
+    local target_choices = session_tree_choices(tree, by_id, filter, colors, pane)
     if #target_choices == 0 then
       if filter and filter ~= "all" then
         filter, by_id = "all", {}
-        target_choices = session_tree_choices(tree, by_id, "all", colors, pane:get_dimensions().cols)
+        target_choices = session_tree_choices(tree, by_id, "all", colors, pane)
       end
       if #target_choices == 0 then
         popup.finish(win)
