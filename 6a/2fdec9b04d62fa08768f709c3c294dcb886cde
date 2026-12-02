@@ -1,0 +1,27 @@
+plugin/session_tree/session_tree.lua
+  s_ce3bd8b44c9fed::t_b16d9a8e9051e4 71
+plugin/session_tree/switcher.lua
+  s_ce3bd8b44c9fed::t_92a5860f962819 137,161,163,416,456,460,468,491-517
+plugin/session_tree/tree_rows.lua
+  s_ce3bd8b44c9fed::t_86eeb0cb33b27e 9-10,14-16,21,25,32-34,36-37,40-41,45,71-72,115,174,190-192,194,200-225,229-230,234,236-241,243-245,247-248,251-252
+tests/switcher.lua
+  s_ce3bd8b44c9fed::t_d2d4c805f2dc56 166-174
+tests/tree.lua
+  s_ce3bd8b44c9fed::t_7c3cd1117ac7ee 4,88-91,136-150,166-167
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6a2fdec9b04d62fa08768f709c3c294dcb886cde",
+  "prompts": {},
+  "sessions": {
+    "s_ce3bd8b44c9fed": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2285a-527a-7a83-aae1-8c4573a7fa22",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Roshan Bhatia <rshnbhatia@gmail.com>"
+    }
+  }
+}
