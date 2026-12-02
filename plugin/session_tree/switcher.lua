@@ -160,7 +160,7 @@ function M.setup(config, wm, ctx)
   local render_choices = require("session_tree.tree_rows").new(ctx)
   local function session_tree_choices(tree, by_id, filter, colors, pane, win)
     local width = pane.get_dimensions and pane:get_dimensions().cols
-    return render_choices(tree, by_id, filter, colors, width, win and win:active_workspace())
+    return render_choices(tree, by_id, filter, colors, width, win and win.active_workspace and win:active_workspace())
   end
 
   local function session_tree_dispatch(win, pane, id, by_id)
