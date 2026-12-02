@@ -111,6 +111,9 @@ local window = {
   end,
 }
 local pane = {
+  get_dimensions = function()
+    return { cols = 80 }
+  end,
   pane_id = function()
     return 1
   end,

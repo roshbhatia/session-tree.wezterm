@@ -1,6 +1,9 @@
 package.path = assert(arg[1]) .. "/?.lua;" .. package.path
 local spawned = 0
 package.loaded.wezterm = {
+  truncate_right = function(s, width)
+    return s:sub(1, width)
+  end,
   format = function(items)
     local text = {}
     for _, item in ipairs(items) do
@@ -13,6 +16,9 @@ package.loaded.wezterm = {
 }
 local function pane(id)
   return {
+    get_title = function()
+      return "router | Fix router retries | codex | Thinking"
+    end,
     pane_id = function()
       return id
     end,
@@ -133,6 +139,20 @@ assert(not label(rows(tree, {}, "all", colors), "pane:1"):find(" F", 1, true))
 for _, filter in ipairs({ "agents", "blocked" }) do
   assert(label(rows(tree, {}, filter, colors), "pane:2"):find(" F", 1, true))
 end
+local rec = tree.attention[1]
+rec.agent, rec.subject, rec.reason = "codex", "Fix router retries", "Build running"
+for _, filter in ipairs({ "all", "agents", "blocked" }) do
+  local narrow = label(rows(tree, {}, filter, colors, 42), "pane:2")
+  local wide = label(rows(tree, {}, filter, colors, 100), "pane:2")
+  assert(narrow:find("Fix router retries · working", 1, true) and not narrow:find("localhost", 1, true), narrow)
+  assert(wide:find("Fix router retries · working  @localhost codex", 1, true), wide)
+end
+package.loaded["session_tree.adapters"].panes.agent_state = function(p)
+  if p:pane_id() == 2 then
+    return "working", "", nil, "codex"
+  end
+end
+assert(model.build({}).attention[1].subject == "Fix router retries")
 infos[2] = nil
 tree = model.build({})
 assert(#tree.workspaces[1].tabs[1].panes == 1 and #tree.attention == 0)

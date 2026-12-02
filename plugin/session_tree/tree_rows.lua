@@ -1,3 +1,4 @@
+local wezterm = require("wezterm")
 local ui_badges = require("session_tree.adapters").badges
 local ui_format = require("session_tree.adapters").format
 local ui_panes = require("session_tree.adapters").panes
@@ -26,13 +27,40 @@ function M.new(ctx)
     end
   end
 
-  local function attn_row(rec, now, colors)
+  local function agent_label(r, rec, colors, width)
+    local state = ui_format.state_labels[rec.status] or rec.status or ""
+    local subject = rec.subject or rec.tab_title
+    if not subject or subject == "" then
+      subject = rec.agent
+    end
+    local narrow = width and width < 64
+    local budget = math.max(6, (width or 90) - (narrow and 16 or 35) - #state)
+    r:append(nil, colors.name, wezterm.truncate_right(subject, budget), "Bold")
+    if state ~= "" then
+      r:append(nil, ui_format.status_color(rec.status, colors) or colors.chrome, " · " .. state)
+    end
+    if not narrow then
+      r:append(nil, colors.chrome, "  ")
+      append_domain(r, colors, rec.domain)
+      r:append(nil, colors.name, rec.agent)
+      if rec.status == "waiting" and rec.reason ~= "" then
+        r:append(nil, colors.reason, "  " .. rec.reason)
+      end
+    end
+    append_float_marker(r, colors, rec)
+  end
+
+  local function attn_row(rec, now, colors, width)
     local sc = ui_format.status_color(rec.status, colors) or colors.idle
     local icon = ui_format.state_icons[rec.status] or "●"
     local is_urgent = rec.rank and rec.rank >= ui_panes.state_rank.working
     local age = rec.since and ui_format.age(now - rec.since) or ""
 
     local r = ctx.ribbon.new("attn")
+    if rec.agent and rec.agent ~= "" then
+      agent_label(r, rec, colors, width)
+      return r:format()
+    end
     if is_urgent then
       r:append(nil, colors.waiting, ctx.icons.attn .. " ")
     else
@@ -88,7 +116,7 @@ function M.new(ctx)
     return r:format()
   end
 
-  local function session_tree_choices(tree, by_id, filter, colors)
+  local function session_tree_choices(tree, by_id, filter, colors, width)
     local choices = {}
     local now = os.time()
     local function add(id, label, rec)
@@ -123,7 +151,7 @@ function M.new(ctx)
         end)
       end
       for _, rec in ipairs(list) do
-        add("pane:" .. rec.pane_id, attn_row(rec, now, colors), rec)
+        add("pane:" .. rec.pane_id, attn_row(rec, now, colors, width), rec)
       end
       return choices
     end
@@ -204,54 +232,58 @@ function M.new(ctx)
           local pbranch = (tlast and "     " or "  │  ") .. (pi == #tnode.panes and "└─ " or "├─ ")
           local pane_r = ctx.ribbon.new("pane")
           pane_r:append(nil, colors.chrome, pbranch)
-          local bc = ui_badges.color(rec.pane_id, colors)
-          if bc then
-            pane_r:append(nil, colors.chrome, "<")
-            pane_r:append(nil, bc, ui_badges.name(rec.pane_id))
-            pane_r:append(nil, colors.chrome, "> ")
-          end
-          append_domain(pane_r, colors, rec.domain)
-          append_float_marker(pane_r, colors, rec)
-          local pane_dp = ui_format.smart_path(rec.cwd)
-          if pane_dp == "" then
-            pane_dp = rec.repo
-          end
-          if pane_dp ~= "" then
-            pane_r:append(nil, colors.chrome, "  ")
-            pane_r:append(nil, colors.age, "at ")
-            pane_r:append(nil, colors.name, pane_dp)
-          end
-          local pane_scope = ui_format.scope_label(rec)
-          if pane_scope then
-            pane_r:append(nil, colors.chrome, "  ")
-            pane_r:append(nil, colors.age, "on ")
-            pane_r:append(nil, colors.age, pane_scope)
-            if rec.dirty then
-              pane_r:append(nil, colors.working, " *")
+          if rec.agent and rec.agent ~= "" then
+            agent_label(pane_r, rec, colors, width)
+          else
+            local bc = ui_badges.color(rec.pane_id, colors)
+            if bc then
+              pane_r:append(nil, colors.chrome, "<")
+              pane_r:append(nil, bc, ui_badges.name(rec.pane_id))
+              pane_r:append(nil, colors.chrome, "> ")
             end
-          end
-          local proc = rec.title ~= "" and rec.title or nil
-          if proc then
-            pane_r:append(nil, colors.chrome, "  ")
-            pane_r:append(nil, colors.age, "in ")
-            if ctx.sigil_ok then
-              local proc_items = ctx.sigil.items(proc, { fallback = true, padding = "right", reset = true })
-              pane_r:append_items(proc_items)
+            append_domain(pane_r, colors, rec.domain)
+            append_float_marker(pane_r, colors, rec)
+            local pane_dp = ui_format.smart_path(rec.cwd)
+            if pane_dp == "" then
+              pane_dp = rec.repo
             end
-            pane_r:append(nil, colors.name, proc)
-          end
-          if rec.status then
-            local asc = ui_format.status_color(rec.status, colors) or colors.idle
-            local p_fmt = ui_format.status_label(rec.status, rec.reason)
-            pane_r:append(nil, colors.chrome, "  ")
-            pane_r:append(nil, asc, ui_format.state_icons[rec.status] or "●")
-            if p_fmt ~= "" then
-              pane_r:append(nil, colors.reason, " " .. p_fmt)
+            if pane_dp ~= "" then
+              pane_r:append(nil, colors.chrome, "  ")
+              pane_r:append(nil, colors.age, "at ")
+              pane_r:append(nil, colors.name, pane_dp)
             end
-            if rec.status ~= "done" then
-              local age = rec.since and ui_format.age(now - rec.since) or ""
-              if age ~= "" then
-                pane_r:append(nil, colors.age, " " .. age)
+            local pane_scope = ui_format.scope_label(rec)
+            if pane_scope then
+              pane_r:append(nil, colors.chrome, "  ")
+              pane_r:append(nil, colors.age, "on ")
+              pane_r:append(nil, colors.age, pane_scope)
+              if rec.dirty then
+                pane_r:append(nil, colors.working, " *")
+              end
+            end
+            local proc = rec.title ~= "" and rec.title or nil
+            if proc then
+              pane_r:append(nil, colors.chrome, "  ")
+              pane_r:append(nil, colors.age, "in ")
+              if ctx.sigil_ok then
+                local proc_items = ctx.sigil.items(proc, { fallback = true, padding = "right", reset = true })
+                pane_r:append_items(proc_items)
+              end
+              pane_r:append(nil, colors.name, proc)
+            end
+            if rec.status then
+              local asc = ui_format.status_color(rec.status, colors) or colors.idle
+              local p_fmt = ui_format.status_label(rec.status, rec.reason)
+              pane_r:append(nil, colors.chrome, "  ")
+              pane_r:append(nil, asc, ui_format.state_icons[rec.status] or "●")
+              if p_fmt ~= "" then
+                pane_r:append(nil, colors.reason, " " .. p_fmt)
+              end
+              if rec.status ~= "done" then
+                local age = rec.since and ui_format.age(now - rec.since) or ""
+                if age ~= "" then
+                  pane_r:append(nil, colors.age, " " .. age)
+                end
               end
             end
           end

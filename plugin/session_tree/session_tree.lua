@@ -85,7 +85,22 @@ function M.build(deck_states)
           local domain = ui_panes.pane_domain(p)
           tnode.domain = merge_domain(tnode.domain, domain)
           ws.domain = merge_domain(ws.domain, domain)
+          local subject
+          if agent and agent ~= "" then
+            subject = p:get_title() or ""
+            local session, harness = subject:match("^.- | (.+) | ([^|]+) | [^|]+$")
+            if session and harness:lower() == agent:lower() then
+              subject = session
+            elseif subject == "" or subject:lower() == agent:lower() then
+              subject = tab:get_title()
+            end
+            subject = (subject or ""):gsub("%c", " "):match("^%s*(.-)%s*$")
+            if subject == "" or subject:lower() == agent:lower() then
+              subject = nil
+            end
+          end
           local rec = {
+            subject = subject,
             pane_id = pid,
             is_floating = info.is_floating == true,
             window_id = window_id,

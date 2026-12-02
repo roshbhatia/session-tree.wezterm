@@ -409,7 +409,7 @@ function M.setup(config, wm, ctx)
     local tree = ctx.tree()
     local colors = ctx.colors(win)
     local by_id = {}
-    local choices = session_tree_choices(tree, by_id, "all", colors)
+    local choices = session_tree_choices(tree, by_id, "all", colors, pane:get_dimensions().cols)
     local close_choices = {}
     for _, choice in ipairs(choices) do
       if not choice.id:match("^section:") and not choice.id:match("^group:") then
@@ -449,11 +449,11 @@ function M.setup(config, wm, ctx)
     local tree = ctx.tree()
     local colors = ctx.colors(win)
     local by_id = {}
-    local target_choices = session_tree_choices(tree, by_id, filter, colors)
+    local target_choices = session_tree_choices(tree, by_id, filter, colors, pane:get_dimensions().cols)
     if #target_choices == 0 then
       if filter and filter ~= "all" then
         filter, by_id = "all", {}
-        target_choices = session_tree_choices(tree, by_id, "all", colors)
+        target_choices = session_tree_choices(tree, by_id, "all", colors, pane:get_dimensions().cols)
       end
       if #target_choices == 0 then
         popup.finish(win)
