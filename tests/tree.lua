@@ -165,7 +165,7 @@ rec.agent, rec.subject, rec.reason = "codex", "Fix router retries", "Build runni
 for _, filter in ipairs({ "all", "agents", "blocked" }) do
   local narrow = label(rows(tree, {}, filter, colors, 42), "pane:2")
   local wide = label(rows(tree, {}, filter, colors, 100), "pane:2")
-  assert(narrow:match("Fix.*%+ working +@localhost"), narrow)
+  assert(narrow:match("Fi.*%+ *working * +@localhost") or narrow:match("Fi.*%+ +@localhost"), narrow)
   assert(wide:match("Fix router retries +%+ working +codex +@localhost") and not narrow:find("codex", 1, true), wide)
 end
 for _, case in ipairs({
@@ -177,7 +177,12 @@ for _, case in ipairs({
   rec.progress, rec.unseen = case[1], true
   for _, width in ipairs({ 42, 120 }) do
     local row = label(rows(tree, {}, "all", colors, width), "pane:2")
-    assert(row:find(case[2] .. "  Unread", 1, true) and row:find("@localhost", 1, true), row)
+    assert(row:find("@localhost", 1, true), row)
+    if width == 120 then
+      assert(row:find(case[2] .. "  Unread", 1, true), row)
+    else
+      assert(row:find("•", 1, true) or row:find("Unread", 1, true), row)
+    end
   end
 end
 package.loaded["session_tree.adapters"].panes.agent_state = function(p)

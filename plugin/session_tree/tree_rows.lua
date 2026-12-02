@@ -1,159 +1,168 @@
 local wezterm = require("wezterm")
-local ui_badges = require("session_tree.adapters").badges
 local ui_format = require("session_tree.adapters").format
-local ui_panes = require("session_tree.adapters").panes
 local options = require("session_tree.options")
 local M = {}
 
+local cells = wezterm.column_width or utf8.len
+local columns = { "title", "state", "process", "host", "progress", "unread", "detail" }
+
+local function progress_text(progress)
+  if type(progress) == "table" then
+    if progress.Percentage then
+      return progress.Percentage .. "%"
+    end
+    if progress.Error then
+      return "Error " .. progress.Error .. "%"
+    end
+  elseif progress == "Indeterminate" then
+    return "In progress"
+  end
+  return ""
+end
+
+local function fit(text, width)
+  if cells(text) <= width then
+    return text
+  end
+  if width <= 1 then
+    return width == 1 and "…" or ""
+  end
+  return wezterm.truncate_right(text, width - 1) .. "…"
+end
+
+-- InputSelector reserves six cells for its native choice labels. Measure all
+-- visible rows before drawing any of them so an absent field keeps its column.
+local function layout(rows, width)
+  local sizes, icon_width = {}, 0
+  for _, row in ipairs(rows) do
+    icon_width = math.max(icon_width, cells(row.icon))
+  end
+  for _, column in ipairs(columns) do
+    sizes[column] = 0
+    for _, row in ipairs(rows) do
+      local size = cells(row[column] or "")
+      if column == "title" then
+        size = size + cells(row.prefix) + icon_width + 1
+      end
+      sizes[column] = math.max(sizes[column], size)
+    end
+  end
+  sizes.process = math.min(sizes.process, 16)
+  sizes.detail = math.min(sizes.detail, 30)
+  sizes.title = math.min(sizes.title, 64)
+  local function total()
+    local n = -2
+    for _, column in ipairs(columns) do
+      if sizes[column] > 0 then
+        n = n + sizes[column] + 2
+      end
+    end
+    return n
+  end
+  local available = math.max(1, (width or 120) - 6)
+  if (width or 120) < 64 then
+    sizes.process = 0
+  end
+  for _, column in ipairs({ "detail", "process" }) do
+    if total() > available and total() - sizes.title + math.min(24, sizes.title) > available then
+      sizes[column] = 0
+    end
+  end
+  if total() - sizes.title + math.min(15, sizes.title) > available then
+    sizes.state, sizes.unread, sizes.progress = 0, 0, 0
+    for _, row in ipairs(rows) do
+      row.state = row.state_icon or row.state
+      row.unread = row.unread == "Unread" and "•" or ""
+      row.progress = row.progress == "In progress" and "…" or (row.progress or ""):gsub("^Error ", "!")
+      for _, col in ipairs({ "state", "unread", "progress" }) do
+        sizes[col] = math.max(sizes[col], cells(row[col] or ""))
+      end
+    end
+  end
+  sizes.title = math.max(1, sizes.title - math.max(0, total() - available))
+  local starts, offset = {}, 0
+  for _, column in ipairs(columns) do
+    starts[column] = offset
+    if sizes[column] > 0 then
+      offset = offset + sizes[column] + 2
+    end
+  end
+  return sizes, starts, icon_width
+end
+
 function M.new(ctx)
-  local function append_domain(r, colors, domain)
-    if not domain then
-      return
-    end
-    local host, is_local = ui_format.domain_host(domain)
-    r:append(nil, is_local and colors.chrome or colors.dir_ic, "  @" .. host)
-  end
-
-  local function activity(rec)
-    local progress = rec.progress
-    local label = ""
-    if type(progress) == "table" and progress.Percentage then
-      label = "  " .. progress.Percentage .. "%"
-    elseif type(progress) == "table" and progress.Error then
-      label = "  Error " .. progress.Error .. "%"
-    elseif progress == "Indeterminate" then
-      label = "  In progress"
-    end
-    return label .. (rec.unseen and "  Unread" or "")
-  end
-
-  local function process_icon(r, name, fallback, colors)
+  local function pane_icon(name)
     if ctx.sigil_ok and name and name ~= "" then
-      r:append_items(ctx.sigil.items(name, { fallback = true, padding = "right", reset = true }))
-    elseif fallback and fallback ~= "" then
-      r:append(nil, colors.chrome, fallback .. " ")
-    end
-  end
-
-  local function append_float_marker(r, colors, rec)
-    if rec.is_floating then
-      r:append(nil, colors.chrome, "  F")
-    end
-  end
-
-  local function agent_label(r, rec, colors, width, indent)
-    local state = ui_format.state_labels[rec.status] or rec.status or ""
-    local subject = rec.subject or rec.tab_title
-    if not subject or subject == "" then
-      subject = rec.agent
-    end
-    local narrow = width and width < 64
-    local host = rec.domain and ("  @" .. ui_format.domain_host(rec.domain)) or ""
-    local signals = activity(rec)
-    local icon = ui_format.state_icons[rec.status]
-    if state ~= "" and icon then
-      state = icon .. " " .. state
-    end
-    local harness = narrow and "" or ("  " .. rec.agent)
-    local remaining = (width or 100) - 10 - (indent or 0) - wezterm.column_width(state .. harness .. host .. signals)
-    local title_width = math.max(1, math.min(46, remaining))
-    process_icon(r, rec.agent, ctx.icons.tab, colors)
-    local title = wezterm.truncate_right(subject, title_width)
-    r:append(nil, colors.name, title, "Bold")
-    if state ~= "" then
-      local pad = narrow and 2 or title_width - wezterm.column_width(title) + 2
-      r:append(nil, ui_format.status_color(rec.status, colors) or colors.chrome, string.rep(" ", pad) .. state)
-    end
-    if not narrow then
-      r:append(nil, colors.chrome, harness)
-    end
-    append_domain(r, colors, rec.domain)
-    r:append(
-      nil,
-      rec.progress and type(rec.progress) == "table" and rec.progress.Error and colors.waiting or colors.working,
-      signals
-    )
-    if not narrow and rec.status == "waiting" and rec.reason and rec.reason ~= "" then
-      r:append(nil, colors.reason, "  " .. rec.reason)
-    end
-    append_float_marker(r, colors, rec)
-  end
-
-  local function attn_row(rec, now, colors, width)
-    local sc = ui_format.status_color(rec.status, colors) or colors.idle
-    local icon = ui_format.state_icons[rec.status] or "●"
-    local is_urgent = rec.rank and rec.rank >= ui_panes.state_rank.working
-    local age = rec.since and ui_format.age(now - rec.since) or ""
-
-    local r = ctx.ribbon.new("attn")
-    if rec.agent and rec.agent ~= "" then
-      agent_label(r, rec, colors, width)
-      return r:format()
-    end
-    if is_urgent then
-      r:append(nil, colors.waiting, ctx.icons.attn .. " ")
-    else
-      r:append(nil, nil, "  ")
-    end
-    r:append(nil, sc, icon .. " ")
-    local crumb = rec.workspace
-    if rec.tab_title ~= "" then
-      crumb = crumb .. " · " .. rec.tab_title
-    end
-    r:append(nil, colors.name, crumb, "Bold")
-    append_domain(r, colors, rec.domain)
-    r:append(nil, colors.working, activity(rec))
-    append_float_marker(r, colors, rec)
-    local attn_dp = ui_format.smart_path(rec.cwd)
-    if attn_dp == "" then
-      attn_dp = rec.repo
-    end
-    if attn_dp ~= "" and attn_dp ~= rec.tab_title then
-      r:append(nil, colors.chrome, "  ")
-      r:append(nil, colors.age, "at ")
-      r:append(nil, colors.name, attn_dp)
-    end
-    local scope = ui_format.scope_label(rec)
-    if scope then
-      r:append(nil, colors.chrome, "  ")
-      r:append(nil, colors.age, "on ")
-      r:append(nil, colors.age, scope)
-      if rec.dirty then
-        r:append(nil, colors.working, " *")
+      local text = {}
+      for _, item in ipairs(ctx.sigil.items(name, { fallback = true })) do
+        if type(item) == "table" and item.Text then
+          text[#text + 1] = item.Text
+        end
+      end
+      local icon = table.concat(text):match("^%s*(.-)%s*$")
+      if icon ~= "" then
+        return icon
       end
     end
-    if rec.title ~= "" then
-      r:append(nil, colors.chrome, "  ")
-      r:append(nil, colors.age, "in ")
-      if ctx.sigil_ok then
-        local proc_items = ctx.sigil.items(rec.title, { fallback = true, padding = "right", reset = true })
-        r:append_items(proc_items)
-      end
-      r:append(nil, colors.name, rec.title)
-    end
-    local fmt = ui_format.status_label(rec.status, rec.reason)
-    if fmt ~= "" then
-      r:append(nil, colors.reason, "  " .. fmt)
-    end
-    if age ~= "" then
-      r:append(nil, colors.age, "  " .. age)
-    end
-    local bc = ui_badges.color(rec.pane_id, colors)
-    if bc then
-      r:append(nil, colors.chrome, "  ")
-      r:append(nil, bc, ui_badges.name(rec.pane_id))
-    end
-    return r:format()
+    return ctx.icons.folder or ctx.icons.tab or ""
   end
 
-  local function session_tree_choices(tree, by_id, filter, colors, width, current_workspace)
-    local choices = {}
+  return function(tree, by_id, filter, colors, width, current_workspace)
+    local rows = {}
     local now = os.time()
-    local function add(id, label, rec)
-      by_id[id] = rec or true
-      choices[#choices + 1] = { id = id, label = label }
+    local function add(row, target, domain)
+      if domain then
+        local host, is_local = ui_format.domain_host(domain)
+        row.host, row.host_color = "@" .. host, is_local and colors.chrome or colors.dir_ic
+      end
+      by_id[row.id] = target
+      rows[#rows + 1] = row
     end
-    filter = filter or "all"
+    local function pane_row(rec, prefix, flat)
+      local process = rec.agent and rec.agent ~= "" and rec.agent or rec.title
+      local path = ui_format.smart_path(rec.cwd)
+      local title = rec.subject
+        or (rec.agent ~= "" and rec.tab_title)
+        or (rec.repo ~= "" and rec.repo)
+        or (path or ""):match("([^/]+)$")
+        or process
+      local state = ui_format.state_labels[rec.status] or rec.status or ""
+      local icon = ui_format.state_icons[rec.status]
+      if state ~= "" and icon then
+        state = icon .. " " .. state
+      end
+      local detail = {}
+      if rec.is_floating then
+        detail[#detail + 1] = "F"
+      end
+      if flat then
+        detail[#detail + 1] = rec.workspace
+      end
+      if rec.branch and rec.branch ~= "" then
+        detail[#detail + 1] = rec.branch
+      end
+      if rec.dirty then
+        detail[#detail + 1] = "*"
+      end
+      if rec.status == "waiting" and rec.reason ~= "" then
+        detail[#detail + 1] = rec.reason
+      end
+      add({
+        id = "pane:" .. rec.pane_id,
+        prefix = prefix,
+        icon = pane_icon(process),
+        title = title and title ~= "" and title or "Shell",
+        bold = rec.agent and rec.agent ~= "",
+        state = state,
+        state_icon = state ~= "" and icon or nil,
+        state_color = ui_format.status_color(rec.status, colors),
+        process = process or "",
+        progress = progress_text(rec.progress),
+        progress_color = type(rec.progress) == "table" and rec.progress.Error and colors.waiting or colors.working,
+        unread = rec.unseen and "Unread" or "",
+        detail = table.concat(detail, "  "),
+      }, rec, rec.domain)
+    end
 
     if filter == "blocked" or filter == "agents" then
       local list = {}
@@ -165,10 +174,12 @@ function M.new(ctx)
         end
       else
         for _, ws in ipairs(tree.workspaces) do
-          for _, tnode in ipairs(ws.tabs) do
-            for _, rec in ipairs(tnode.panes) do
-              if rec.status and options.workspace_visible(ws.name) then
-                list[#list + 1] = rec
+          if options.workspace_visible(ws.name) then
+            for _, tab in ipairs(ws.tabs) do
+              for _, rec in ipairs(tab.panes) do
+                if rec.status then
+                  list[#list + 1] = rec
+                end
               end
             end
           end
@@ -181,138 +192,101 @@ function M.new(ctx)
         end)
       end
       for _, rec in ipairs(list) do
-        add("pane:" .. rec.pane_id, attn_row(rec, now, colors, width), rec)
+        pane_row(rec, "", true)
       end
-      return choices
-    end
-
-    local live = {}
-    for _, ws in ipairs(tree.workspaces) do
-      if not ws.dormant and options.workspace_visible(ws.name) then
-        live[#live + 1] = ws
+    else
+      local live = {}
+      for _, ws in ipairs(tree.workspaces) do
+        if not ws.dormant and options.workspace_visible(ws.name) then
+          live[#live + 1] = ws
+        end
       end
-    end
-    table.sort(live, function(a, b)
-      return a.index < b.index
-    end)
-
-    local ordinal = #live > 10 and "[%02d] " or "[%d] "
-
-    if filter == "sessions" then
+      table.sort(live, function(a, b)
+        return a.index < b.index
+      end)
+      local ordinal = #live > 10 and "[%02d] " or "[%d] "
       for _, ws in ipairs(live) do
-        local sc = ui_format.status_color(ws.status, colors)
-        local r = ctx.ribbon.new("ws")
-        r:append(nil, colors.chrome, ordinal:format(ws.index))
-        r:append(nil, sc or colors.ws_live, ctx.icons.session .. " ")
-        r:append(nil, colors.name, ws.display_name or ws.name, "Bold")
-        append_domain(r, colors, ws.domain)
-        if ws.status then
-          r:append(nil, sc or colors.working, "  " .. (ui_format.state_icons[ws.status] or "●"))
+        local title = ws.display_name or ws.name
+        if ws.name == current_workspace then
+          title = title .. " •"
         end
-        local age = ws.last_active and ui_format.age(now - ws.last_active) or ""
-        if age ~= "" then
-          r:append(nil, colors.age, "  " .. age)
-        end
-        add("ws:" .. ws.name, r:format(), { workspace = ws.name, dormant = false })
-      end
-      return choices
-    end
-
-    for _, ws in ipairs(live) do
-      local ws_r = ctx.ribbon.new("ws")
-      ws_r:append(nil, colors.chrome, ordinal:format(ws.index))
-      ws_r:append(nil, colors.ws_live, (ctx.icons.session or "") .. " ")
-      ws_r:append(nil, colors.name, ws.display_name or ws.name, "Bold")
-      if ws.name == current_workspace then
-        ws_r:append(nil, colors.ws_live, " •")
-      end
-      append_domain(ws_r, colors, ws.domain)
-      add("ws:" .. ws.name, ws_r:format(), { workspace = ws.name, dormant = false })
-
-      for ti, tnode in ipairs(ws.tabs) do
-        local tlast = ti == #ws.tabs
-        local tbranch = tlast and "  └─ " or "  ├─ "
-        local single = #tnode.panes == 1 and tnode.panes[1]
-        local named = tnode.custom_title
-        local show_tab = not single
-          or (ws.window_count or 1) > 1
-          or (
-            named
-            and named ~= ""
-            and named ~= single.title
-            and named ~= single.agent
-            and named ~= single.repo
-            and named ~= single.subject
-          )
-        if show_tab then
-          local tab_ref = tostring(tnode.index)
-          if (ws.window_count or 1) > 1 then
-            tab_ref = "w" .. tostring(tnode.window_index) .. ":" .. tab_ref
-          end
-          local tab_r = ctx.ribbon.new("tab")
-          tab_r:append(nil, colors.chrome, tbranch .. "[" .. tab_ref .. "] ")
-          tab_r:append(nil, colors.chrome, (ctx.icons.tab or "") .. " ")
-          tab_r:append(nil, colors.name, tnode.title)
-          append_domain(tab_r, colors, tnode.domain)
-          add(
-            "tab:" .. tnode.tab_id,
-            tab_r:format(),
-            { pane_id = tnode.active_pane_id, workspace = ws.name, tab_index = tab_ref }
-          )
-        end
-
-        for pi, rec in ipairs(tnode.panes) do
-          local pbranch = not show_tab and tbranch
-            or (tlast and "     " or "  │  ") .. (pi == #tnode.panes and "└─ " or "├─ ")
-          local pane_r = ctx.ribbon.new("pane")
-          pane_r:append(nil, colors.chrome, pbranch)
-          if rec.agent and rec.agent ~= "" then
-            agent_label(pane_r, rec, colors, width, wezterm.column_width(pbranch))
-          else
-            local path = ui_format.smart_path(rec.cwd)
-            local name = rec.repo ~= "" and rec.repo or (path or ""):match("([^/]+)$")
-            name = name or (rec.title ~= "" and rec.title) or "Shell"
-            process_icon(pane_r, rec.title, ctx.icons.folder, colors)
-            pane_r:append(nil, colors.name, name)
-            append_domain(pane_r, colors, rec.domain)
-            pane_r:append(nil, colors.working, activity(rec))
-            if rec.dirty then
-              pane_r:append(nil, colors.working, " *")
+        add({
+          id = "ws:" .. ws.name,
+          prefix = ordinal:format(ws.index),
+          icon = ctx.icons.session or "",
+          title = title,
+          bold = true,
+          state = filter == "sessions" and ws.status and ui_format.state_labels[ws.status] or nil,
+          state_color = ui_format.status_color(ws.status, colors),
+          detail = filter == "sessions" and ws.last_active and ui_format.age(now - ws.last_active) or nil,
+        }, { workspace = ws.name, dormant = false }, ws.domain)
+        if filter ~= "sessions" then
+          for ti, tab in ipairs(ws.tabs) do
+            local last = ti == #ws.tabs
+            local prefix = last and "  └─ " or "  ├─ "
+            local single = #tab.panes == 1 and tab.panes[1]
+            local named = tab.custom_title
+            local multiwindow = (ws.window_count or 1) > 1
+            local show_tab = not single
+              or multiwindow
+              or (
+                named
+                and named ~= ""
+                and named ~= single.title
+                and named ~= single.agent
+                and named ~= single.repo
+                and named ~= single.subject
+              )
+            if show_tab then
+              local ref = multiwindow and ("w" .. tab.window_index .. ":" .. tab.index) or tostring(tab.index)
+              add({
+                id = "tab:" .. tab.tab_id,
+                prefix = prefix .. "[" .. ref .. "] ",
+                icon = ctx.icons.tab or "",
+                title = tab.title,
+              }, { pane_id = tab.active_pane_id, workspace = ws.name, tab_index = ref }, tab.domain)
             end
-            if not width or width >= 64 then
-              if rec.branch and rec.branch ~= "" then
-                pane_r:append(nil, colors.chrome, "  " .. rec.branch)
-              end
-              if rec.title and rec.title ~= "" and rec.title ~= name then
-                pane_r:append(nil, colors.chrome, "  " .. rec.title)
-              end
-            end
-            append_float_marker(pane_r, colors, rec)
-            if rec.status then
-              local asc = ui_format.status_color(rec.status, colors) or colors.idle
-              local p_fmt = ui_format.status_label(rec.status, rec.reason)
-              pane_r:append(nil, colors.chrome, "  ")
-              pane_r:append(nil, asc, ui_format.state_icons[rec.status] or "●")
-              if p_fmt ~= "" then
-                pane_r:append(nil, colors.reason, " " .. p_fmt)
-              end
-              if rec.status ~= "done" then
-                local age = rec.since and ui_format.age(now - rec.since) or ""
-                if age ~= "" then
-                  pane_r:append(nil, colors.age, " " .. age)
-                end
-              end
+            for pi, rec in ipairs(tab.panes) do
+              local branch = show_tab
+                  and ((last and "     " or "  │  ") .. (pi == #tab.panes and "└─ " or "├─ "))
+                or prefix
+              pane_row(rec, branch)
             end
           end
-          add("pane:" .. rec.pane_id, pane_r:format(), rec)
         end
       end
     end
 
+    local sizes, starts, icon_width = layout(rows, width)
+    local choices = {}
+    for _, row in ipairs(rows) do
+      local r = ctx.ribbon.new("row")
+      local cursor = 0
+      local function write(text, color, bold)
+        if text ~= "" then
+          r:append(nil, color, text, bold and "Bold" or nil)
+          cursor = cursor + cells(text)
+        end
+      end
+      write(fit(row.prefix, sizes.title), colors.chrome)
+      local icon = fit(row.icon, math.max(0, sizes.title - cursor))
+      write(icon, colors.ws_live)
+      write(string.rep(" ", math.max(0, math.min(sizes.title - cursor, icon_width - cells(icon) + 1))), colors.chrome)
+      write(fit(row.title, math.max(0, sizes.title - cursor)), colors.name, row.bold)
+      for index = 2, #columns do
+        local column = columns[index]
+        if sizes[column] > 0 and row[column] and row[column] ~= "" then
+          write(string.rep(" ", math.max(0, starts[column] - cursor)), colors.chrome)
+          write(
+            fit(row[column], sizes[column]),
+            row[column .. "_color"] or (column == "unread" and colors.working or colors.chrome)
+          )
+        end
+      end
+      choices[#choices + 1] = { id = row.id, label = r:format() }
+    end
     return choices
   end
-
-  return session_tree_choices
 end
 
 return M

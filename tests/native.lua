@@ -33,6 +33,52 @@ local output = rows(
   { name = "#ffffff", chrome = "#888888" }
 )
 assert(#output == 1 and output[1].id == "ws:default")
+local function record(id, host, state, subject, progress)
+  return {
+    pane_id = id,
+    domain = host,
+    status = state,
+    subject = subject,
+    progress = progress,
+    unseen = true,
+    title = "codex",
+    agent = "codex",
+    repo = "",
+    cwd = "",
+    reason = "",
+  }
+end
+local fixtures = {
+  workspaces = {
+    {
+      name = "default",
+      index = 1,
+      domain = false,
+      tabs = {
+        {
+          index = 1,
+          tab_id = 7,
+          title = "work",
+          panes = {
+            record(1, "local", "done", "日本語", { Percentage = 5 }),
+            record(2, "ssh:arrakis", "working", "Check the build", { Percentage = 100 }),
+          },
+        },
+      },
+    },
+  },
+}
+local function start_cell(label, word)
+  local text = label:gsub("\27%[[%d;:]*m", "")
+  return wezterm.column_width(text:sub(1, assert(text:find(word, 1, true), text) - 1))
+end
+for _, width in ipairs({ 100, 140 }) do
+  local list = rows(fixtures, {}, "all", {}, width)
+  local a, b = list[3].label, list[4].label
+  for _, pair in ipairs({ { "codex", "codex" }, { "@localhost", "@arrakis" }, { "5%", "100%" }, { "Unread", "Unread" } }) do
+    assert(start_cell(a, pair[1]) == start_cell(b, pair[2]), "misaligned " .. pair[1])
+  end
+end
 local format = require("session_tree.format")
 local opaque = "1vck9ziv21pzp08093vb3nk4634nk760miia5116w45c2ncp4vqc"
 local pane = {
